@@ -1,0 +1,23 @@
+import std.math
+
+test public_formula {
+    surface = formula.parse("z = 2xy + yx^2")?
+    expect(surface.eval(2, 3)? == 24)
+    square = formula.parse("w = z^2")?
+    expect(square.eval_complex(1i)?.r == -1)
+    plots = formula.graphs("y=x\nz=xy\ny=2x")
+    expect(plots.count == 2)
+    expect(plots[0].formulas[1].eval(3, 0)? == 6)
+}
+
+test public_plot_kinds {
+    plots = formula.graphs("y=sin(x)\nz=x*y\nw=1/z\nx=-.5..2")
+    expect(plots[0].kind == formula.Kind.Curve)
+    expect(plots[1].kind == formula.Kind.Surface)
+    expect(plots[2].kind == formula.Kind.Complex)
+    expect(plots[0].low == -0.5)
+    expect(plots[2].high == 2)
+    expect(plots[0].formulas[0].eval(0, 0)? == 0)
+    expect(plots[1].formulas[0].eval(2, 4)? == 8)
+    expect(plots[2].formulas[0].eval_complex(2i)?.i == -0.5)
+}

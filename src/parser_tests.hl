@@ -1,0 +1,109 @@
+import std.math
+import std.text
+
+test plot_kinds {
+    plots = graphs("y=sin(x)\nz=xy\nw=1/z\ny=x")
+    expect(plots.count == 3)
+    expect(plots[0].kind == Curve)
+    expect(plots[1].kind == Surface)
+    expect(plots[2].kind == Complex)
+}
+
+test curve_precedence {
+    expr = parse("f(x) = -x^2 + 2^3^2 - 2^-2")?
+    expect(expr.eval(2, 0)? == 507.75)
+    expect(expr.eval(-3, 0)? == 502.75)
+    expect(parse("8/4/2")?.eval(0, 0)? == 1)
+    expect(parse("2(x+1)(x-1)+3x(x-1)")?.eval(2, 0)? == 12)
+    expect(parse("1e-2x + .5")?.eval(50, 0)? == 1)
+}
+
+test curve_functions {
+    expr = parse("y = x sin(PI/2) + cos(0) + ln(E) + sqrt(abs(-4))")?
+    expect(abs(expr.eval(2, 0)? - 6) < 1e-12)
+    expect(parse("tan(0)+exp(0)")?.eval(0, 0)? == 1)
+    expect(parse("round(2.6)+floor(2.5)+ceil(2.1)")?.eval(0, 0)? == 8)
+}
+
+test surfaces {
+    expr = parse("f(x, y) = x^2-y^2")?
+    expect(expr.kind == Surface)
+    expect(expr.eval(3, 2)? == 5)
+    expect(parse("z=y")?.eval(5, 7)? == 7)
+    expect(parse("2xy")?.kind == Surface)
+    expect(parse("2xy + yx^2")?.eval(2, 3)? == 24)
+}
+
+test named_variables {
+    expr = parse_with_variables("2speed*time + offset", ["offset" "time" "speed"])?
+    expect(expr.eval_values([1 2 3])? == 13)
+    expect(expr.eval_values([2 4 5])? == 42)
+    expr.eval_values([1]) {
+        Ok(_) { expect(false) }
+        Err(reason) { expect(reason.contains("expected 3")) }
+    }
+}
+
+test complex_arithmetic {
+    expr = parse("2z+i")?
+    expect(expr.kind == Complex)
+    expect((expr.eval_complex(1 + 0i)? - (2 + 1i)).abs < 1e-12)
+    expect((parse("w = 1/z")?.eval_complex(2i)? + 0.5i).abs < 1e-12)
+    expect((parse("f(z)=z^2")?.eval_complex(1i)? + 1).abs < 1e-12)
+    expect((parse("exp(i*PI)")?.eval_complex(0i)? + 1).abs < 1e-12)
+    expect((parse("w=sqrt(-1)")?.eval_complex(0i)? - 1i).abs < 1e-12)
+}
+
+test complex_functions {
+    expr = parse("re(z)-im(z)+conj(z)+abs(z)")?
+    expect((expr.eval_complex(3 + 4i)? - (7 - 4i)).abs < 1e-12)
+    z = 1 + 2i
+    expect((parse("sin(z)^2+cos(z)^2")?.eval_complex(z)? - 1).abs < 1e-12)
+    expect((parse("cosh(z)^2-sinh(z)^2")?.eval_complex(z)? - 1).abs < 1e-12)
+    expect((parse("exp(ln(z))")?.eval_complex(z)? - z).abs < 1e-12)
+    expect((parse("tan(z)cos(z)-sin(z)")?.eval_complex(z)?).abs < 1e-12)
+}
+
+test plot_ranges {
+    plots = graphs("y=x\nx=-1..1\nz=x*y\nw=z\nx = -3..1.5\ny=2x")
+    expect(plots.count == 3)
+    expect(plots[0].texts.count == 2)
+    expect(plots[0].texts[1] == "y=2x")
+    for plot in plots {
+        expect(plot.low == -3 and plot.high == 1.5)
+        expect(plot.half == 3)
+    }
+    defaults = graphs("w=z\nz=x\ny=x")
+    expect(defaults[0].low == -4 and defaults[0].high == 4)
+    expect(defaults[1].low == -10 and defaults[2].high == 10)
+}
+
+test plot_errors {
+    plots = graphs("y = sin(x\nx = 2..1\ny = x\nz=x*y")
+    expect(plots.count == 4)
+    expect(plots[0].error.starts_with("y = sin(x: "))
+    expect(plots[1].error.starts_with("x = 2..1: "))
+    expect(plots[2].formulas[0].eval(4, 0)? == 4)
+    expect(plots[3].kind == Surface)
+}
+
+test invalid_formulas {
+    for text in ["" "y=" "y=x*y" "z+x" "w=x" "x*w" "x +* 2" "g=x" "x)" "1.2.3" "sin()" "x=y=z" "w=floor(z)"] {
+        parse(text) {
+            Ok(_) { expect(false) }
+            Err(reason) { expect(not reason.is_empty) }
+        }
+    }
+    parse("x + fake(x)") {
+        Ok(_) { expect(false) }
+        Err(reason) { expect(reason.contains("fake") and reason.contains("position 5")) }
+    }
+    deep = "x"
+    for j = 0..140 {
+        deep = "-{deep}"
+    }
+    parse(deep) {
+        Ok(_) { expect(false) }
+        Err(reason) { expect(reason.contains("deeply")) }
+    }
+}

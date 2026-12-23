@@ -1,0 +1,203 @@
+import std.math
+import std.text
+
+real(n: F64) = n + 0i
+
+real_call(name: Text, x: F64) {
+    if name == "sin" {
+        return sin(x)
+    }
+    if name == "cos" {
+        return cos(x)
+    }
+    if name == "tan" {
+        return tan(x)
+    }
+    if name == "exp" {
+        return exp(x)
+    }
+    if name == "ln" or name == "log" {
+        return log(x)
+    }
+    if name == "sqrt" {
+        return sqrt(x)
+    }
+    if name == "abs" {
+        return abs(x)
+    }
+    if name == "sinh" {
+        return sinh(x)
+    }
+    if name == "cosh" {
+        return cosh(x)
+    }
+    if name == "tanh" {
+        return tanh(x)
+    }
+    if name == "asin" {
+        return asin(x)
+    }
+    if name == "acos" {
+        return acos(x)
+    }
+    if name == "atan" {
+        return atan(x)
+    }
+    if name == "log2" {
+        return log2(x)
+    }
+    if name == "log10" {
+        return log10(x)
+    }
+    if name == "floor" {
+        return floor(x)
+    }
+    if name == "ceil" {
+        return ceil(x)
+    }
+    if name == "trunc" {
+        return trunc(x)
+    }
+    round(x)
+}
+
+complex_sin(z: C) = (sin(z.r) * cosh(z.i)) + (cos(z.r) * sinh(z.i)) * 1i
+
+complex_cos(z: C) = (cos(z.r) * cosh(z.i)) + (-sin(z.r) * sinh(z.i)) * 1i
+
+complex_call(name: Text, z: C) {
+    if name == "sin" {
+        return complex_sin(z)
+    }
+    if name == "cos" {
+        return complex_cos(z)
+    }
+    if name == "tan" {
+        return complex_sin(z) / complex_cos(z)
+    }
+    if name == "exp" {
+        return z.exp
+    }
+    if name == "ln" or name == "log" {
+        return z.log
+    }
+    if name == "sqrt" {
+        return z^0.5
+    }
+    if name == "abs" {
+        return real(z.abs)
+    }
+    if name == "re" {
+        return real(z.r)
+    }
+    if name == "im" {
+        return real(z.i)
+    }
+    if name == "conj" {
+        return z.conj
+    }
+    if name == "arg" {
+        return real(z.arg)
+    }
+    if name == "sinh" {
+        return (sinh(z.r) * cos(z.i)) + (cosh(z.r) * sin(z.i)) * 1i
+    }
+    if name == "cosh" {
+        return (cosh(z.r) * cos(z.i)) + (sinh(z.r) * sin(z.i)) * 1i
+    }
+    (z.exp - (-z).exp) / (z.exp + (-z).exp)
+}
+
+combine(symbol: U8, l: C, r: C, complex: Bool) {
+    if symbol == '+' {
+        return l + r
+    }
+    if symbol == '-' {
+        return l - r
+    }
+    if not complex {
+        if symbol == '*' {
+            return real(l.r * r.r)
+        }
+        if symbol == '/' {
+            return real(l.r / r.r)
+        }
+        return real(l.r^r.r)
+    }
+    if symbol == '*' {
+        return l * r
+    }
+    if symbol == '/' {
+        return l / r
+    }
+    l^r
+}
+
+Expression {
+    eval(x: F64, y: F64) -> Result<F64> {
+        if named {
+            return Err("use eval_values for named variables")
+        }
+        if kind == Complex {
+            return Err("use eval_complex for a complex formula")
+        }
+        Ok(run([x y], 0i).r)
+    }
+
+    eval_values(values: [F64]) -> Result<F64> {
+        if not named or kind == Complex {
+            return Err("expected a real formula with named variables")
+        }
+        if values.count != variables.count {
+            return Err("expected {variables.count} values, got {values.count}")
+        }
+        Ok(run(values, 0i).r)
+    }
+
+    eval_complex(z: C) -> Result<C> {
+        if kind != Complex {
+            return Err("expected a complex formula")
+        }
+        Ok(run([], z))
+    }
+
+    run(inputs: [F64], z: C) {
+        stack: [C] = []
+        complex = kind == Complex
+        for index = 0..code.count {
+            op = code[index].clone()
+            top = stack.count - 1
+            op {
+                Literal(n) { stack.append(real(n)) }
+                Imaginary { stack.append(1i) }
+                Variable(j) {
+                    if complex {
+                        stack.append(z)
+                    } else {
+                        stack.append(real(inputs[j]))
+                    }
+                }
+                Negate {
+                    value = stack[top]
+                    if value.i == 0 {
+                        stack[top] = real(-value.r)
+                    } else {
+                        stack[top] = -value
+                    }
+                }
+                Call(name) {
+                    if complex {
+                        stack[top] = complex_call(name, stack[top])
+                    } else {
+                        stack[top] = real(real_call(name, stack[top].r))
+                    }
+                }
+                Binary(symbol) {
+                    stack[top - 1] = combine(symbol, stack[top - 1], stack[top], complex)
+                    stack.remove(top)
+                }
+            }
+        }
+        stack[0]
+    }
+}

@@ -1,0 +1,5 @@
+[package]
+name = "formula_consumer"
+
+[dependencies]
+formula = { path = ".." }

@@ -1,0 +1,276 @@
+import std.math
+import std.text
+
+Kind {
+    Curve
+    Surface
+    Complex
+}
+
+Op {
+    Literal(F64)
+    Variable(I64)
+    Imaginary
+    Negate
+    Call(Text)
+    Binary(U8)
+}
+
+Expression {
+    kind: Kind = Curve
+    variables: [Text] = []
+    named: Bool = false
+    code: [Op] = []
+}
+
+parse(text: Text) -> Result<Expression> {
+    parts = text.split("=")
+    if parts.count > 2 {
+        return Err("expected at most one equals sign")
+    }
+    reader = Reader { body: parts[parts.count - 1].trim }
+    if parts.count == 2 {
+        left = parts[0].trim.replace(" ", "")
+        if left == "y" or left == "f(x)" {
+            reader.curve = true
+        } else if left == "z" or left == "f(x,y)" {
+            reader.expression.kind = Surface
+        } else if left == "w" or left == "f(z)" {
+            reader.expression.kind = Complex
+        } else {
+            return Err("unknown left side '{left}', expected y, z or w")
+        }
+    }
+    reader.finish()
+}
+
+parse_with_variables(body: Text, names: [Text]) -> Result<Expression> {
+    reader = Reader { body: body }
+    reader.expression.named = true
+    for name in names {
+        if name.is_empty or reader.expression.variables.contains(name) or constant_name(name) {
+            return Err("invalid or duplicate variable '{name}'")
+        }
+        for j = 0..name.size {
+            c = name.byte(j)
+            if not identifier_start(c) and not (j > 0 and decimal(c)) {
+                return Err("invalid variable '{name}'")
+            }
+        }
+        reader.expression.variables.append(name)
+    }
+    reader.finish()
+}
+
+decimal(c: U8) = c >= '0' and c <= '9'
+
+identifier_start(c: U8) = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'
+
+constant_name(name: Text) = ["PI" "pi" "E" "e" "i"].contains(name)
+
+Reader {
+    body: Text
+    at: I64 = 0
+    expression: Expression = Expression {}
+    curve: Bool = false
+    real_variable: Bool = false
+    complex_variable: Bool = false
+    real_function: Text = ""
+    complex_function: Text = ""
+}
+
+Reader {
+    current = if at < body.size {
+        body.byte(at)
+    } else {
+        0
+    }
+
+    spaces {
+        while current == ' ' or current == 9 or current == 10 or current == 13 { at++ }
+    }
+
+    finish -> Result<Expression> {
+        read(0, 0)?
+        if at != body.size {
+            return Err("unexpected character at position {at + 1}")
+        }
+        if complex_variable {
+            expression.kind = Complex
+        }
+        if expression.kind == Complex {
+            if real_variable {
+                return Err("a complex formula only accepts z")
+            }
+            if not real_function.is_empty {
+                return Err("{real_function} needs a real argument")
+            }
+        } else if not complex_function.is_empty {
+            return Err("{complex_function} needs a complex formula")
+        }
+        Ok(expression.clone())
+    }
+
+    number -> Result {
+        start = at
+        while decimal(current) or current == '.' { at++ }
+        if (current == 'e' or current == 'E') and at + 1 < body.size {
+            next = body.byte(at + 1)
+            if decimal(next) or next == '+' or next == '-' {
+                at++
+                if current == '+' or current == '-' {
+                    at++
+                }
+                while decimal(current) { at++ }
+            }
+        }
+        literal = body.part(start, at - 1)
+        n = read_number(literal) else {
+            return Err("invalid number '{literal}' at position {start + 1}")
+        }
+        if n - n != 0 {
+            return Err("number out of range at position {start + 1}")
+        }
+        expression.code.append(Literal(n))
+        Ok
+    }
+
+    group(depth: I64) -> Result {
+        open = at
+        at++
+        read(0, depth + 1)?
+        if current != ')' {
+            return Err("missing closing bracket for position {open + 1}")
+        }
+        at++
+        Ok
+    }
+
+    name(depth: I64) -> Result {
+        start = at
+        product = not expression.named
+        while identifier_start(current) or decimal(current) {
+            if current != 'x' and current != 'y' and current != 'z' and current != 'i' {
+                product = false
+            }
+            at++
+        }
+        if product {
+            at = start + 1
+        }
+        word = body.part(start, at - 1).clone()
+        if word == "pi" or word == "PI" {
+            expression.code.append(Literal(PI))
+        } else if word == "E" or word == "e" {
+            expression.code.append(Literal(exp(1)))
+        } else if word == "i" {
+            complex_variable = true
+            expression.code.append(Imaginary)
+        } else if not expression.named and word == "z" {
+            complex_variable = true
+            expression.code.append(Variable(0))
+        } else if not expression.named and (word == "x" or word == "y") {
+            real_variable = true
+            if word == "y" {
+                if curve {
+                    return Err("unexpected variable y in a curve at position {start + 1}")
+                }
+                if expression.kind != Complex {
+                    expression.kind = Surface
+                }
+                expression.code.append(Variable(1))
+            } else {
+                expression.code.append(Variable(0))
+            }
+        } else {
+            for j = 0..expression.variables.count {
+                if expression.variables[j] == word {
+                    real_variable = true
+                    expression.code.append(Variable(j))
+                    return Ok
+                }
+            }
+            spaces()
+            if current != '(' {
+                return Err("unknown variable '{word}' at position {start + 1}")
+            }
+            if ["asin" "acos" "atan" "floor" "ceil" "round" "trunc" "log2" "log10"].contains(word) {
+                real_function = word.clone()
+            } else if ["re" "im" "conj" "arg"].contains(word) {
+                complex_function = word.clone()
+            } else if not ["sin" "cos" "tan" "sinh" "cosh" "tanh" "ln" "log" "exp" "sqrt" "abs"].contains(word) {
+                return Err("unknown function '{word}' at position {start + 1}")
+            }
+            group(depth)?
+            expression.code.append(Call(word))
+        }
+        Ok
+    }
+
+    read(minimum: I64, depth: I64) -> Result {
+        if depth > 128 {
+            return Err("formula nested too deeply at position {at + 1}")
+        }
+        spaces()
+        if current == '-' or current == '+' {
+            negative = current == '-'
+            at++
+            read(3, depth + 1)?
+            if negative {
+                expression.code.append(Negate)
+            }
+        } else if decimal(current) or current == '.' {
+            number()?
+        } else if current == '(' {
+            group(depth)?
+        } else if identifier_start(current) {
+            name(depth)?
+        } else {
+            return Err("expected a value at position {at + 1}")
+        }
+        spaces()
+        while at < body.size and current != ')' {
+            symbol = current
+            implicit = identifier_start(symbol) or symbol == '(' or decimal(symbol) or symbol == '.'
+            if implicit {
+                symbol = '*'
+            }
+            priority = 0
+            if symbol == '+' or symbol == '-' {
+                priority = 1
+            } else if symbol == '*' or symbol == '/' {
+                priority = 2
+            } else if symbol == '^' {
+                priority = 3
+            } else {
+                return Err("expected an operator at position {at + 1}")
+            }
+            if priority < minimum {
+                break
+            }
+            if not implicit {
+                at++
+            }
+            next = min(priority + 1, 3)
+            read(next, depth + 1)?
+            expression.code.append(Binary(symbol))
+        }
+        Ok
+    }
+}
+
+read_number(text: Text) -> F64? {
+    if text.starts_with(".") {
+        return "0{text}".number
+    }
+    if text.starts_with("-.") {
+        return text.replace("-.", "-0.").number
+    }
+    if text.starts_with("+.") {
+        return text.replace("+.", "+0.").number
+    }
+    if text.ends_with(".") {
+        return "{text}0".number
+    }
+    text.number
+}

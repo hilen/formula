@@ -1,0 +1,79 @@
+import std.math
+import std.text
+
+Graph {
+    kind: Kind = Curve
+    texts: [Text] = []
+    formulas: [Expression] = []
+    low: F64 = -10
+    high: F64 = 10
+    error: Text = ""
+}
+
+Graph {
+    half = max(abs(low), abs(high))
+}
+
+limits(text: Text) -> Result<[F64]> {
+    parts = text.split("..")
+    if parts.count != 2 {
+        return Err("expected a range like x = -2..2")
+    }
+    low = read_number(parts[0].trim) else {
+        return Err("invalid lower limit")
+    }
+    high = read_number(parts[1].trim) else {
+        return Err("invalid upper limit")
+    }
+    if low - low != 0 or high - high != 0 or low >= high {
+        return Err("expected two finite limits in increasing order")
+    }
+    Ok([low high])
+}
+
+graphs(block: Text) {
+    found: [Graph] = []
+    range: [F64] = []
+    curves = -1
+    for raw in block.lines {
+        line = raw.trim
+        if line.is_empty {
+            continue
+        }
+        parts = line.split("=")
+        if parts.count == 2 and parts[0].trim == "x" {
+            limits(parts[1]) {
+                Ok(pair) { range = pair }
+                Err(reason) { found.append(Graph { error: "{line}: {reason}" }) }
+            }
+            continue
+        }
+        parse(line) {
+            Err(reason) { found.append(Graph { error: "{line}: {reason}" }) }
+            Ok(expr) {
+                if expr.kind == Curve and curves >= 0 {
+                    found[curves].texts.append(line)
+                    found[curves].formulas.append(expr)
+                } else {
+                    graph = Graph { kind: expr.kind }
+                    graph.texts.append(line)
+                    if expr.kind == Curve {
+                        curves = found.count
+                    } else if expr.kind == Complex {
+                        graph.low = -4
+                        graph.high = 4
+                    }
+                    graph.formulas.append(expr)
+                    found.append(graph)
+                }
+            }
+        }
+    }
+    if range.count == 2 {
+        for j = 0..found.count {
+            found[j].low = range[0]
+            found[j].high = range[1]
+        }
+    }
+    found
+}
